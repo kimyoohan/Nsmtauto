@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>발송 요청 자동 생성기 (모바일/자동, 복사+추가입력)</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<style>
+  :root { font-family: "맑은 고딕", system-ui, sans-serif; }
+  * { box-sizing:border-box; }
+  body {
+    margin:0;
+    display:flex;
+    flex-direction:column;
+    height:100vh;
+    background:#f7f7f7;
+  }
+  header {
+    padding:10px 14px;
+    background:#ffffff;
+    border-bottom:1px solid #dcdcdc;
+    display:flex;
+    flex-direction:column;
+    gap:6px;
+  }
+  .title { font-size:1.1rem; font-weight:600; margin:0; }
+  .sub { font-size:12px; color:#555; }
+  #container {
+    flex:1;
+    display:flex;
+    overflow:hidden;
+    flex-wrap:wrap;
+    padding:4px;
+    gap:4px;
+  }
+  .pane {
+    flex:1;
+    min-width: 300px;
+    display:flex;
+    flex-direction:column;
+    background:#fff;
+    border:1px solid #ccc;
+    position:relative;
+    border-radius:6px;
+    overflow:hidden;
+  }
+  textarea {
+    flex:1;
+    border:none;
+    padding:12px;
+    font-size:14px;
+    line-height:1.3;
+    resize:none;
+    width:100%;
+    background:transparent;
+    outline:none;
+    font-family:inherit;
+    overflow:auto;
+    min-height:120px;
+  }
+  .footer {
+    padding:8px 12px;
+    font-size:12px;
+    background:#fff;
+    border-top:1px solid #dcdcdc;
+    display:flex;
+    gap:8px;
+    flex-wrap:wrap;
+    align-items:center;
+  }
+  .note { flex:1; color:#444; }
+  .label-badge {
+    position: absolute;
+    right: 8px;
+    bottom: 6px;
+    background: rgba(0,0,0,0.05);
+    padding:4px 10px;
+    font-size:12px;
+    border-radius:4px;
+    color:#222;
+    font-weight:500;
+    pointer-events:none;
+  }
+  .copy-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+    padding: 6px 10px;
+    gap: 8px;
+    border-top:1px solid #e5e5e5;
+    background: #fafafa;
+  }
+  .copy-btn, .append-btn {
+    padding:6px 12px;
+    border:none;
+    background:#2f80ed;
+    color:#fff;
+    border-radius:4px;
+    cursor:pointer;
+    font-size:13px;
+  }
+  .copy-btn:active, .append-btn:active { transform: translateY(1px); }
+  .toast {
+    position: fixed;
+    right: 16px;
+    bottom: 16px;
+    background: rgba(0,0,0,0.85);
+    color: #fff;
+    padding: 10px 14px;
+    border-radius: 6px;
+    font-size: 13px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .2s ease;
+    z-index: 999;
+  }
+  .left-controls {
+    display:flex;
+    gap:8px;
+    padding:6px 10px;
+    border-top:1px solid #e5e5e5;
+    background:#fafafa;
+    align-items:center;
+  }
+  @media (min-width:800px){
+    .pane { min-width: unset; }
+    #container { flex-wrap: nowrap; }
+  }
+</style>
+</head>
+<body contenteditable="true">
+<header>
+<div class="title">발송 요청 자동 생성기</div>
+</header>
+<div id="container">
+<div class="pane" style="flex:1 1 100%; display:flex; flex-direction:column;">
+<textarea id="left" placeholder="주문서 원본 텍스트를 여기에 붙여넣기" aria-label="주문서 입력" style="cursor: move;">
+</textarea>
+<div class="left-controls">
+<button class="append-btn" id="appendBtn" style="width: 84.4625px; height: 41.2px; top: -1.77499px; cursor: move; left: -1.9875px;">내용 입력</button>
+<div style="font-size:12px;color:#555;">클릭하면 복사한것이 붙여 넣기 됩니다</div>
+</div>
+</div>
+<div class="pane" style="flex:1 1 100%; display:flex; flex-direction:column;">
+<textarea id="right" placeholder="변환 결과" readonly="" aria-label="출력 결과" style="cursor: grabbing;">
+</textarea>
+<div class="label-badge">출력</div>
+<div class="copy-wrap">
+<button class="copy-btn" id="copyBtn" style="width: 57.925px; height: 41.2px; top: -2.20001px; cursor: move; left: 2px;">복사</button>
+<div style="font-size:12px;color:#555;">결과가 자동으로 생성됩니다. 복사해서 붙여넣기하세요.</div>
+</div>
+</div>
+</div>
+<div class="footer">
+<div class="note"></div>
+</div>
+<div class="toast" id="toast">복사되었습니다</div>
+<script>
+    // — 패턴 정의 —
+    const FIELD_PATTERNS = {
+      product_name:      /상품명\s*[:：]?\s*([^\r\n]+)/i,
+      options:           /옵션\s*정보\s*[:：]?\s*([^\r\n]+)/i,
+      product_type:      /상품종류\s*[:：]?\s*([^\r\n]+)/i,
+      quantity:          /주문\s*수량\s*[:：]?\s*([^\r\n]+)/i,
+      recipient:         /수취인명\s*[:：]?\s*([^\r\n]+)/i,
+      address:           /배송지\s*주소\s*[:：]?\s*([^\r\n]+)/i,
+      phone:             /연락처1\s*[:：]?\s*([^\r\n]+)/i,
+      note:              /조명\s*포함/i,
+      delivery_message:  /배송메시지\s*[:：]?\s*([^\r\n]+)/i
+    };
+
+    function cleanCaptured(raw) {
+      return raw.replace(/^[\s:：]+/, '').replace(/[\s:：]+$/, '').trim();
+    }
+
+    function parse_order(text) {
+      const data = {};
+      for (const [key, pattern] of Object.entries(FIELD_PATTERNS)) {
+        const m = text.match(pattern);
+        if (m) {
+          if (m.length >= 2) data[key] = cleanCaptured(m[1]);
+          else data[key] = cleanCaptured(m[0]);
+        }
+      }
+      return data;
+    }
+
+    function format_for_shipping(order) {
+      const DEF = '없음';
+      const original = order.product_name || DEF;
+      const raw_opts = order.options || '';
+
+      let product_name = original;
+
+      if (raw_opts.includes('리모컨 버전')) {
+        const m_opt = raw_opts.match(/리모컨\s*버전\s*[:：]\s*([^/]+)/i);
+        const opt_val = m_opt ? cleanCaptured(m_opt[1]) : '';
+        const m_base = original.match(/(.+무선 리모컨)/i);
+        const base = m_base ? m_base[1] : original;
+        const m_split = opt_val.match(/(\S+?)\(([^)]+)\)/);
+        if (m_split) {
+          const version_num = m_split[1];
+          const desc = m_split[2];
+          product_name = `${base} ${version_num}${desc}`;
+        } else if (opt_val) {
+          product_name = `${base} ${opt_val}`;
+        } else {
+          product_name = base;
+        }
+      } else if (raw_opts.toLowerCase().includes('조명옵션')) {
+        const m2 = raw_opts.match(/VER\s*\d+/i);
+        const version2 = m2 ? cleanCaptured(m2[0]) : '';
+        const m_base = original.match(/(.+)\([^)]*\)$/);
+        const base = m_base ? m_base[1] : original;
+        product_name = version2 ? `${base}(${version2})` : original;
+      } else {
+        product_name = original;
+      }
+
+      const parts = raw_opts.split(/\s*\/\s*/).filter(p => p.trim());
+      const filtered = parts.filter(p => !/조명옵션|리모컨\s*버전/i.test(p));
+      const options = filtered.length ? filtered.join(" / ") : DEF;
+
+      const vals = {
+        recipient:        order.recipient || DEF,
+        phone:            order.phone || DEF,
+        address:          order.address || DEF,
+        product_name:     product_name,
+        options:          options,
+        product_type:     order.product_type || DEF,
+        quantity:         order.quantity || DEF,
+        note:             order.note ? '조명 포함' : DEF,
+        delivery_message: order.delivery_message || DEF,
+      };
+
+      const tpl = `[발송 요청]
+*운임 선불택배
+(고객직송건 송장번호 확인요망)
+수취인: {recipient}
+연락처: {phone}
+주소  : {address}
+
+상품 정보
+- 상품명      : {product_name}
+- 옵션        : {options}
+- 수량        : {quantity}
+- 특이사항    : {note}
+- 배송메시지  : {delivery_message}
+`;
+
+      return tpl.replace(/\{([^}]+)\}/g, (_, k) => vals[k] || '');
+    }
+
+    const left = document.getElementById('left');
+    const right = document.getElementById('right');
+    const copyBtn = document.getElementById('copyBtn');
+    const appendBtn = document.getElementById('appendBtn');
+    const toast = document.getElementById('toast');
+    let timer;
+
+    function showToast(msg) {
+      toast.textContent = msg;
+      toast.style.opacity = '1';
+      setTimeout(() => {
+        toast.style.opacity = '0';
+      }, 1200);
+    }
+
+    function convert() {
+      const raw = left.value;
+      const order = parse_order(raw);
+      right.value = format_for_shipping(order);
+    }
+
+    left.addEventListener('input', () => {
+      clearTimeout(timer);
+      timer = setTimeout(convert, 300);
+    });
+
+    document.addEventListener('keydown', e => {
+      if (e.ctrlKey && e.key === 'Enter') convert();
+    });
+
+    copyBtn.addEventListener('click', async () => {
+      try {
+        const text = right.value;
+        if (!text) {
+          showToast('복사할 내용이 없습니다');
+          return;
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+        } else {
+          right.select();
+          document.execCommand('copy');
+          window.getSelection().removeAllRanges();
+        }
+        showToast('복사되었습니다');
+      } catch (e) {
+        console.error(e);
+        showToast('복사 실패');
+      }
+    });
+
+    appendBtn.addEventListener('click', async () => {
+      try {
+        if (navigator.clipboard && navigator.clipboard.readText) {
+          const clip = await navigator.clipboard.readText();
+          if (!clip) {
+            showToast('클립보드에 텍스트가 없습니다');
+            return;
+          }
+          // 줄 끝이랑 구분해서 붙이기
+          if (left.value && !left.value.endsWith('\n')) left.value += '\n';
+          left.value += clip;
+          convert();
+          showToast('클립보드 내용 추가됨');
+        } else {
+          showToast('클립보드 읽기 불가');
+        }
+      } catch (e) {
+        console.error(e);
+        showToast('붙여넣기 실패');
+      }
+    });
+
+    // 초기 실행
+    convert();
+  </script>
+</body>
+</html>
